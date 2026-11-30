@@ -1,28 +1,51 @@
 /*
  * Práctica de Bison — Procesadores de Lenguajes 2026-27
- * Mini-REXX: traductor a la máquina de pila abstracta.
+ * Parser.y: traductor de Mini-REXX a la máquina de pila abstracta.
  * Autor : Jairo Sanchez Gonzalez
  * Fecha : 30/11/2026
- * Compilación:  bison -yd -v Parser.y
+ *
+ * Compilación:
+ *     bison -yd -v Parser.y
+ *     flex lexer.l
+ *     gcc y.tab.c lex.yy.c -o traductor
  */
 
-/* Declaracion de los tokens*/
 %{
 #include <stdio.h>
 #include <stdlib.h>
+
 extern FILE *yyin;
+extern int yylineno;      /* línea actual, la mantiene el léxico */
 int yylex(void);
 void yyerror(const char *s);
-int etiq=0;
-%} 
+
+int etiq = 0;             /* contador global de etiquetas LBLn */
+int errores = 0;          /* nº de errores detectados (para el código de salida) */
+%}
+
+/* Valores semánticos: números (NUM y etiquetas) y cadenas (ID, CAD, relacion) */
 %union {
 	int num;
-	char * pal;
+	char *pal;
 }
-%token PULL SAY IF ELSE THEN DO END SELECT WHEN OTHERWISE WHILE UNTIL TO BY ADDING SUBTRACTING <num>NUM <pal>CAD <pal>ID CHOOSE MENORIGUAL MAYORIGUAL DISTINTO MAYOR MENOR IGUAL
-%type <num> listaSalida listaBY listaWHEN
-%type <pal> relacion
+
+/* Tokens*/
+/* Palabras reservadas */
+%token PULL SAY IF ELSE THEN DO END SELECT WHEN OTHERWISE
+%token WHILE UNTIL TO BY ADDING SUBTRACTING CHOOSE
+/* Operadores relacionales (IGUAL sirve también para la asignación) */
+%token MENORIGUAL MAYORIGUAL DISTINTO MAYOR MENOR IGUAL
+/* Tokens con valor */
+%token <num> NUM
+%token <pal> CAD ID
+
+/* No terminales*/
+%type <num> listaSalida listaBY listaWHEN   /* contador o etiqueta / paso */
+%type <pal> relacion                        /* instrucciones de comparación */
+
 %%
+
+/*Programa*/
 
 programa: sentencias ;
 
@@ -35,91 +58,169 @@ sentencia: asignacion
 	 | condicional
 	 | seleccion
 	 | bucle ;
+
+expresion: termino
+	 | expresion '+' termino {printf("\tadd\n");}
+	 | expresion '-' termino {printf("\tsub\n");} ;
+
 termino: factor
-       | termino '*' factor {printf("mul\n");}
-       | termino '/' factor {printf("div\n");} ;
+       | termino '*' factor {printf("\tmul\n");}
+       | termino '/' factor {printf("\tdiv\n");} ;
+
 
 factor: atomo
-      | '-' {printf("mete 0\n");}  atomo {printf("sub\n");}
-      | '+' atomo {printf("add\n");} ;
+      | '-' {printf("\tmete 0\n");} atomo {printf("\tsub\n");}
+      | '+' atomo ;
 
-atomo: NUM {printf("mete %d\n",$1);}
-     | ID  { printf("valord %s\n",$1);}
-     | '(' expresion ')' 
-     | elegir	;
+atomo: NUM {printf("\tmete %d\n", $1);}
+     | ID  {printf("\tvalord %s\n", $1); free($1);}
+     | '(' expresion ')'
+     | elegir ;
 
-elegir: CHOOSE '(' condicion ','{$<num>$ = etiq++; printf("sifalsovea LBL%d\n", $<num>$);} expresion  ','{$<num>$ = etiq++; printf("vea LBL%d\n",$<num>$); printf("LBL%d:\n",$<num>5);} expresion  ')'{printf("LBL%d:\n",$<num>8);} ;
-      	
-expresion: termino 
-	 | expresion '+' termino {printf("add\n");}
-  	 | expresion '-' termino {printf("sub\n");}
 
-asignacion: ID IGUAL {printf("valori %s\n",$1);} expresion {printf("asigna\n");} ;
+elegir: CHOOSE '(' condicion ','
+		{ $<num>$ = etiq++; printf("\tsifalsovea LBL%d\n", $<num>$); }
+	expresion ','
+		{ $<num>$ = etiq++;
+		  printf("\tvea LBL%d\n", $<num>$);
+		  printf("LBL%d:\n", $<num>5); }
+	expresion ')'
+		{ printf("LBL%d:\n", $<num>8); } ;
+/* Asignacion */
+asignacion: ID IGUAL {printf("\tvalori %s\n", $1);} expresion
+		{ printf("\tasigna\n"); free($1); } ;
 
-entrada: PULL ID {printf("lee %s\n",$2);} ;
+entrada: PULL ID {printf("\tlee %s\n", $2); free($2);} ;
 
-elementoSalida: CAD {printf("metecad %s\n",$1);} | expresion;
+salida: SAY listaSalida {printf("\tprint %d\n", $2);} ;
 
-listaSalida: elementoSalida {$$ =1;}
-	   | listaSalida ',' elementoSalida {$$=$1+1;} ;
-	   
-salida: SAY listaSalida {printf("print %d\n",$2);};
+listaSalida: elementoSalida                 {$$ = 1;}
+	   | listaSalida ',' elementoSalida {$$ = $1 + 1;} ;
 
+elementoSalida: CAD {printf("\tmetecad %s\n", $1); free($1);}
+	      | expresion ;
+
+relacion: MAYOR      {$$ = "esmayor";}
+	| MENOR      {$$ = "esmenor";}
+	| IGUAL      {$$ = "esigual";}
+	| DISTINTO   {$$ = "esigual\nnot";}
+	| MENORIGUAL {$$ = "esmayor\nnot";}
+	| MAYORIGUAL {$$ = "esmenor\nnot";} ;
+
+/* Condicional*/
+condicion: expresion
+	 | expresion relacion expresion {printf("\t%s\n", $2);} ;
+
+/* Bloque delimitado: DO sentencias END (se usa en IF, WHEN y OTHERWISE) */
 bloque: DO sentencias END ;
 
-relacion: MAYOR {$$ = "esmayor";}
-	| MENOR {$$ = "esmenor";}
-	| IGUAL {$$ = "esigual";}
-	| DISTINTO {$$ = "esdistinto\nnot";}
-	| MENORIGUAL {$$ = "esmayor\nnot";}
-	| MAYORIGUAL {$$ = "esmenor\nnot";};
 
-condicion: expresion 
-	 | expresion relacion expresion {printf("%s\n",$2);} ;
-
-condicional: IF condicion THEN{$<num>$ = etiq++; printf("sifalsovea LBL%d\n",$<num>$);} bloque{$<num>$ = etiq++;printf("vea LBL%d\n",$<num>$); printf("LBL%d:\n",$<num>4);} bloqueElse{printf("LBL%d:\n",$<num>6);} ;
+condicional: IF condicion THEN
+		{ $<num>$ = etiq++; printf("\tsifalsovea LBL%d\n", $<num>$); }
+	     bloque
+		{ $<num>$ = etiq++;
+		  printf("\tvea LBL%d\n", $<num>$);
+		  printf("LBL%d:\n", $<num>4); }
+	     bloqueElse
+		{ printf("LBL%d:\n", $<num>6); } ;
 
 bloqueElse: /* vacio */
-    	  | ELSE bloque ;
+	  | ELSE bloque ;
 
-clausulaWHEN: WHEN condicion THEN{$<num>$ = etiq++; printf("sifalsovea LBL%d\n",$<num>$);} bloque{printf("vea LBL%d\n",$<num>0); printf("LBL%d:\n",$<num>4);} ;
+seleccion: SELECT {$<num>$ = etiq++;} listaWHEN listaOTHERWISE END
+		{ printf("LBL%d:\n", $<num>2); } ;
 
-seleccion: SELECT{$<num>$ = etiq++; } listaWHEN listaOTHERWISE END {printf("LBL%d:\n",$<num>2);}; 
+listaWHEN: clausulaWHEN           {$$ = $<num>0;}
+	 | listaWHEN clausulaWHEN {$$ = $1;} ;
 
-listaWHEN: clausulaWHEN {$$ = $<num>0;}
-	 | listaWHEN clausulaWHEN {$$ = $1;};
+/* Posiciones: WHEN=1 condicion=2 THEN=3 accion=4 bloque=5 */
+clausulaWHEN: WHEN condicion THEN
+		{ $<num>$ = etiq++; printf("\tsifalsovea LBL%d\n", $<num>$); }
+	      bloque
+		{ printf("\tvea LBL%d\n", $<num>0);   /* salir del SELECT */
+		  printf("LBL%d:\n", $<num>4); } ;  /* siguiente WHEN   */
 
 listaOTHERWISE: /* vacio */
 	      | OTHERWISE bloque ;
 
+/* Bucles*/
+
 bucle: bucleWHILE
      | bucleUNTIL
-     | bucleContador ; 
+     | bucleContador ;
 
+bucleWHILE: DO WHILE
+		{ $<num>$ = etiq++; printf("LBL%d:\n", $<num>$); }
+	    condicion
+		{ $<num>$ = etiq++; printf("\tsifalsovea LBL%d\n", $<num>$); }
+	    sentencias END
+		{ printf("\tvea LBL%d\n", $<num>3);
+		  printf("LBL%d:\n", $<num>5); } ;
 
-bucleWHILE: DO WHILE{$<num>$ = etiq++;printf("LBL%d:\n",$<num>$);} condicion{$<num>$ = etiq++;printf("sifalsovea LBL%d\n",$<num>$);} sentencias END{printf("vea LBL%d\n",$<num>3);printf("LBL%d:\n",$<num>5);};
+bucleUNTIL: DO UNTIL
+		{ $<num>$ = etiq; etiq = etiq + 3;
+		  printf("\tvea LBL%d\n", $<num>$ + 1);
+		  printf("LBL%d:\n", $<num>$); }
+	    condicion
+		{ printf("\tsiciertovea LBL%d\n", $<num>3 + 2);
+		  printf("LBL%d:\n", $<num>3 + 1); }
+	    sentencias END
+		{ printf("\tvea LBL%d\n", $<num>3);
+		  printf("LBL%d:\n", $<num>3 + 2); } ;
 
-bucleUNTIL : DO UNTIL {$<num>$ = etiq;etiq = etiq +3;printf("vea LBL%d\n",$<num>$+1);printf("LBL%d:\n",$<num>$);} condicion{printf("siciertovea LBL%d\n",$<num>3+2); printf("LBL%d:\n",$<num>3+1);} sentencias END{printf("vea LBL%d\n",$<num>3); printf("LBL%d:\n",$<num>3+2);} ;
+bucleContador: DO ID IGUAL
+		{ printf("\tvalori %s\n", $2); }
+	       expresion
+		{ printf("\tasigna\n");
+		  $<num>$ = etiq++;
+		  printf("LBL%d:\n", $<num>$);
+		  printf("\tvalord %s\n", $2); }
+	       TO expresion listaBY
+		{ $<num>$ = etiq++;
+		  if ($9 > 0) printf("\tesmayor\n");
+		  else        printf("\tesmenor\n");
+		  printf("\tnot\n");
+		  printf("\tsifalsovea LBL%d\n", $<num>$); }
+	       sentencias END
+		{ printf("\tvalori %s\n", $2);
+		  printf("\tvalord %s\n", $2);
+		  if ($9 > 0) { printf("\tmete %d\n",  $9); printf("\tadd\n"); }
+		  else        { printf("\tmete %d\n", -$9); printf("\tsub\n"); }
+		  printf("\tasigna\n");
+		  printf("\tvea LBL%d\n", $<num>6);
+		  printf("LBL%d:\n", $<num>10);
+		  free($2); } ;
 
-bucleContador: DO ID IGUAL{printf("valori %s\n",$2);} expresion{printf("asigna\n");$<num>$ = etiq++;printf("LBL%d:\n",$<num>$);printf("valord %s\n",$2);} TO expresion listaBY{ $<num>$ = etiq++; if ($9>0) printf("esmayor\n"); else printf("esmenor\n"); printf("not\n"); printf("sifalsovea LBL%d\n",$<num>$);} sentencias END {printf("valori %s\n",$2); printf("valord %s\n",$2); if($9 >0) {printf("mete %d\n",$9); printf("add\n");}else {printf("mete %d\n",-$9); printf("sub\n");} printf("asigna\n"); printf("vea LBL%d\n",$<num>6); printf("LBL%d:\n",$<num>10);};
-
-listaBY:/* vacio */ {$$ = 1;}
-       | BY NUM {if ($2 == 0) yyerror("Error, nunca puede ser 0"); $$ = $2;}
-       | BY ADDING NUM {if ($3 == 0) yyerror("Error, nunca puede ser 0"); $$ = $3;}
-       | BY SUBTRACTING NUM {if ($3 == 0) yyerror("Error, nunca puede ser 0"); $$ = -$3;};
+listaBY: /* vacio */      {$$ = 1;}
+       | BY NUM
+		{ if ($2 == 0) { yyerror("el paso de BY no puede ser 0"); YYABORT; }
+		  $$ = $2; }
+       | BY ADDING NUM
+		{ if ($3 == 0) { yyerror("el paso de BY no puede ser 0"); YYABORT; }
+		  $$ = $3; }
+       | BY SUBTRACTING NUM
+		{ if ($3 == 0) { yyerror("el paso de BY no puede ser 0"); YYABORT; }
+		  $$ = -$3; } ;
 
 %%
-void yyerror(const char *s){
-	fprintf(stderr, "Error: %s\n",s);
-} 
+
+/* Muestra el error junto con la línea en la que se ha detectado. */
+void yyerror(const char *s) {
+	errores++;
+	fprintf(stderr, "Error en linea %d: %s\n", yylineno, s);
+}
+
 int main(int argc, char *argv[]) {
-	
-	if (argc>1){
-		yyin= fopen(argv[1],"r");
-		if(yyin==NULL){
+	/* Si se pasa un fichero se lee de él; si no, de la entrada estándar. */
+	if (argc > 1) {
+		yyin = fopen(argv[1], "r");
+		if (yyin == NULL) {
 			perror(argv[1]);
 			return 1;
-   		}
+		}
 	}
-	return yyparse();
+	int res = yyparse();
+	if (argc > 1) fclose(yyin);
+	/* Devuelve distinto de 0 si ha habido cualquier error. */
+	return (res != 0 || errores > 0) ? 1 : 0;
 }
